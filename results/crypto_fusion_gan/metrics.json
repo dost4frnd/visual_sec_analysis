@@ -1,0 +1,39 @@
+{
+  "accuracy": 0.9995833333333334,
+  "precision": 0.9991876523151909,
+  "recall": 1.0,
+  "f1": 0.9995936611133686,
+  "roc_auc": 1.0,
+  "pr_auc": 1.0,
+  "eer": 0.0,
+  "far": 0.0,
+  "frr": 0.0,
+  "train_time_s": 1350.52,
+  "params_M": 1.555,
+  "provenance": {
+    "source": "faceforensics",
+    "task": "crypto",
+    "model": "fusion",
+    "root": "/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+    "is_synthetic": false,
+    "dataset_size": 8000,
+    "n_train": 5600,
+    "n_val": 2400,
+    "epochs": 15,
+    "batch": 32,
+    "lr": 0.001,
+    "size": 64,
+    "seed": 1337,
+    "gan_augment": true,
+    "gan_ckpt": "/mnt/sdbData/all_vis_sec/visual_sec_analysis/results/gan/generator.pt",
+    "gan_trained": true,
+    "device": "cuda",
+    "torch_version": "2.13.0+cu130",
+    "cuda_device": "NVIDIA RTX 4500 Ada Generation",
+    "val_label_counts": [
+      1170,
+      1230
+    ],
+    "finished_utc": "2026-08-04T09:38:48Z"
+  }
+}

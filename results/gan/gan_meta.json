@@ -1,0 +1,20 @@
+{
+  "root": "/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+  "size": 64,
+  "epochs": 80,
+  "batch": 128,
+  "lr": 0.0002,
+  "z": 100,
+  "seed": 1337,
+  "device": "cuda",
+  "n_real": 8000,
+  "train_time_s": 36.6,
+  "spectral_dist_real_to_generated": 0.633,
+  "spectral_dist_real_to_manipulated": 0.713,
+  "hardness_ratio": 0.887,
+  "torch_version": "2.13.0+cu130",
+  "finished_utc": "2026-08-04T07:35:33Z",
+  "untrained_hardness_ratio": 43.8,
+  "reference_sampling": "random 256 across corpus (was: first 256, ~32 videos)",
+  "spectral_dist_real_to_untrained": 31.22
+}

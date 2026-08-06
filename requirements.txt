@@ -1,0 +1,20 @@
+# Core
+torch>=2.1
+numpy>=1.24
+scipy>=1.10
+scikit-learn>=1.3
+scikit-image>=0.21
+matplotlib>=3.7
+opencv-python>=4.8
+Pillow>=10.0
+PyYAML>=6.0
+
+# Optional (recommended on a CUDA workstation for fast Mamba scan)
+# mamba-ssm>=2.0          # requires CUDA toolkit + nvcc; set model.use_fast_kernel=true
+# causal-conv1d>=1.2
+
+# Optional (AES-CTR baseline in encryption_forensics.cipher.aes_ctr_encrypt)
+# pycryptodome>=3.19
+
+# Optional (t-SNE alternative)
+# umap-learn>=0.5

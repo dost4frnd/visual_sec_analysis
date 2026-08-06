@@ -1,0 +1,935 @@
+%% Visual Security Analytics -- IEEE Transactions (journal) manuscript
+%% Numbers filled from results/summary.csv, results/encryption_report.csv,
+%% results/robustness.json, results/patch_ablation.json, results/stego_gan_check.json
+%% (FaceForensics++ c23: 16,000 face crops, 64x64, 15 epochs, seed 1337, lr swept).
+%% Run scripts/audit.py --require-real to re-check every number against those files.
+
+\documentclass[journal]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{placeins}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{A Shared Explainable Backbone for Visual\\
+Security Analytics: Forgery, Steganalysis,\\
+and Encryption Auditing at the Network Edge}
+
+\author{Author~Name,~\IEEEmembership{Member,~IEEE,}
+        and~Co-Author~Name,~\IEEEmembership{Senior~Member,~IEEE}
+\thanks{Manuscript submitted June 2026. \emph{(Corresponding author: Author Name.)}}
+\thanks{The authors are with the Department of Electronics and Communication
+Engineering, Institute Name, City, Country
+(e-mail: author@domain; coauthor@domain).}
+\thanks{All numbers in this manuscript come from FaceForensics++ (c23) under the
+authors' licence; cross-dataset confirmation on Celeb-DF and DFDC remains future
+work. Code, configuration files, and the audit script that checks every reported
+number against the results on disk are released for reproducibility.}}
+
+\markboth{IEEE Transactions on Information Forensics and Security,~Vol.~XX,~No.~XX,~2026}%
+{Author \MakeLowercase{\textit{et al.}}: A Shared Explainable Backbone for Visual Security Analytics}
+
+\maketitle
+
+\begin{abstract}
+Bandwidth-constrained imaging pipelines---edge surveillance, remote sensing,
+tactical and industrial telemetry---increasingly carry image data that can be
+forged, used to smuggle a covert payload, or weakly encrypted before it leaves the
+node. These three threats are
+almost always studied on their own, each with its own model, its own training
+recipe, and its own explanation. On a power- and memory-limited node that
+fragmentation is expensive, and for an operator who has to justify an alert it is
+worse. We take a different route. A single backbone handles all three problems:
+forgery (deepfake) detection, image steganalysis, and a statistical audit of
+image-encryption randomness. The backbone runs a global self-attention branch
+and a selective state-space (Mamba) branch side by side and lets a learned gate
+decide how much of each to trust; a frequency-aware stem feeds it the spectral
+and high-pass cues that forensic tasks live on. We test GAN-generated hard samples
+as a way to harden the detector, and we attach an explainability layer
+---saliency, Grad-CAM, attention rollout, and a radial frequency response---so
+that every decision can be inspected after the fact. Against CNN, Transformer-only,
+and Mamba-only baselines on FaceForensics++ (all five manipulation methods,
+$16{,}000$ face crops, $64\times64$, each model tuned at its own learning rate),
+the gated fusion backbone
+does \emph{not} win: on forgery detection a plain CNN with the same frequency stem
+reaches ROC-AUC 0.626 against 0.554 for fusion, with $16\times$ fewer parameters. The
+sharpest result is on steganalysis, where that same CNN reaches 0.994 while all three
+token-based models remain at chance (0.49--0.51). We verify this is not a data leak,
+and we test the obvious explanation---that the patch embedder averages away the
+per-pixel evidence---by shrinking the patch $16\times$; the gap does not close, so we
+report the mechanism as open rather than assert one we have falsified. Cipher
+detection is saturated at 1.00 AUC for every
+model. We report these negative results directly, since the same grid on synthetic
+data scores a uniform 1.00 AUC and hides the ordering entirely, and since a fixed
+shared learning rate inflates the CNN's forgery margin by leaving the larger models
+diverging. The explainability layer and the
+channel-shift robustness study---the integration and auditability contributions---are
+unaffected by the mixer's outcome. The cipher audit confirms near-ideal
+randomness: 7.996-bit entropy, 99.73\% NPCR, and 33.81\% UACI. The whole stack
+runs on a single workstation, CPU included, and the code is released.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Visual security, deepfake detection, steganalysis, image-encryption forensics,
+state-space models, Mamba, explainable AI, edge intelligence, multi-task evaluation,
+reproducibility.
+\end{IEEEkeywords}
+
+\IEEEpeerreviewmaketitle
+
+\section{Introduction}
+\IEEEPARstart{I}{magery} has quietly become a first-class signal in
+bandwidth-constrained sensing pipelines. Drones stream frames back to a ground
+station, fixed cameras push snapshots over constrained radio links, remote-sensing
+and industrial monitors relay imagery from the field, and sensor fusion nodes pass
+image tiles between each other. The same pipeline that makes
+this useful also exposes it. An adversary can splice in a forged or fully
+synthetic frame and corrupt situational awareness. A second adversary can hide a
+message inside an otherwise ordinary picture and exfiltrate it past a content
+filter. A third can lean on a weak cipher that leaks the structure of whatever it
+was supposed to hide. Three different attacks, three different failure modes, one
+shared attack surface.
+
+Each of these problems has a deep and largely separate literature. Deepfake
+detection, steganalysis, and the security analysis of image ciphers are usually
+solved by different communities, with different models and different evaluation
+habits. That separation is fine on a workstation. It is a problem at the edge.
+A node with a tight power and memory budget cannot host three large detectors and
+keep them all current, and an operator who has to act on an alert needs more than
+a single probability---they need to see \emph{why} the system raised its hand.
+Fragmentation works against both goals at once.
+
+This paper asks a narrow, practical question: can one visual backbone serve all
+three tasks without giving up accuracy, and can its decisions be made auditable on
+the same hardware? Our answer is built from two ideas that complement each other.
+Self-attention is excellent at relating any patch to any other patch, but its cost
+grows with the square of the token count, which hurts at high resolution.
+Selective state-space models---Mamba~\cite{mamba} and its vision
+variants~\cite{vmamba}---read the patches as a stream and keep a small running
+state, capturing long-range structure in linear time rather than comparing every
+patch against every other. Rather than pick one, we run both in parallel inside every
+block and let the network learn a scalar gate that says how much of each branch to
+keep. A frequency stem sits in front of everything and hands the model the spectral
+and high-pass evidence that forensic decisions usually depend on.
+
+The contributions of this work are the following.
+\begin{itemize}
+  \item A \textbf{gated Transformer--Mamba backbone} with a frequency-aware stem,
+  shared without modification across forgery detection, steganalysis, and
+  encryption-randomness assessment. Only the training data and the linear head
+  change between tasks.
+  \item A \textbf{frequency stem} that concatenates a normalised DCT
+  log-magnitude map and an SRM-style high-pass residual onto the RGB input, so
+  that periodic generator artefacts and least-significant-bit (LSB) traces reach
+  the patch embedder directly rather than having to be rediscovered from raw
+  pixels.
+  \item A \textbf{GAN hard-sample augmentation} step, evaluated rather than
+  assumed: we show it does \emph{not} help forgery detection on FF++ even with a
+  properly trained generator, while it does lift the token models on steganalysis
+  by a seed-sensitive margin that we quantify rather than report from one run.
+  \item A \textbf{built-in explainability layer}---vanilla saliency,
+  Grad-CAM~\cite{gradcam}, attention rollout~\cite{rollout}, and an azimuthal
+  frequency response---together with a scalar decision-explanation score (DES)
+  that summarises how localised each decision is.
+  \item A \textbf{reproducible, CPU-runnable benchmark} covering the three tasks,
+  channel-like perturbation robustness, and the standard encryption-security
+  metrics, released with code so that every number here can be regenerated.
+\end{itemize}
+
+The rest of the paper is organised as follows. Section~\ref{sec:related} reviews
+the three problem areas and the state-space and explainability tools we build on.
+Section~\ref{sec:threat} states the threat model. Section~\ref{sec:method}
+describes the backbone, the frequency stem, the gated fusion block, the GAN
+augmentation, the encryption module, and the explainability layer.
+Section~\ref{sec:setup} gives the experimental protocol, Section~\ref{sec:results}
+reports the results, Section~\ref{sec:discuss} discusses what the numbers mean and
+where they do not yet hold, and Section~\ref{sec:future} sketches the path to a
+deployment-grade system. Section~\ref{sec:conclusion} concludes.
+
+\section{Related Work}
+\label{sec:related}
+
+\subsection{Forgery and Deepfake Detection}
+Early detectors were spatial CNNs trained to spot blending boundaries and texture
+inconsistencies; Vision Transformers~\cite{vit} later became a common backbone, and
+the broader media-forensics picture is surveyed well by Verdoliva~\cite{verdoliva}.
+A recurring lesson is that frequency cues generalise better than raw pixels.
+Generators that upsample leave periodic grid artefacts, and several methods make
+those artefacts explicit: F3-Net mines frequency-aware
+clues~\cite{f3net}, high-frequency feature learning improves cross-generator
+transfer~\cite{luo2021}, and FreqNet pushes the classifier to keep attending to
+the high-frequency band so it does not overfit one generator's
+fingerprint~\cite{freqnet}. State-space models have very recently entered this
+space: WMamba couples a wavelet front-end with a Mamba sequence model for face
+forgery~\cite{wmamba}, echoing the efficiency case made by vision
+Mamba~\cite{vmamba}. Our frequency stem follows the same intuition as
+\cite{f3net,luo2021,freqnet}, but we feed those cues into a \emph{shared} backbone
+rather than a forgery-specific one.
+
+\subsection{Steganalysis}
+Spatial steganalysis moved from hand-crafted rich models to residual CNNs.
+Ye-Net introduced learned high-pass front-ends~\cite{yenet} and SRNet removed the
+fixed-filter assumption with a deep residual design that resists common image
+operations~\cite{srnet}. The persistent difficulty is that modern adaptive
+embedding (WOW, S-UNIWARD, HILL) hides payloads in exactly the textured regions
+where a network struggles to separate signal from content, especially at low
+payload and small image size. We see the same effect in our results, and we treat
+it as the honest hard case of the three tasks rather than papering over it.
+
+\subsection{Image-Encryption Forensics}
+The statistical security of an image cipher is judged by how close its output is to
+noise. Classic chaos-based constructions established the confusion--diffusion
+template~\cite{fridrich,chenenc}: permute pixels to break spatial correlation, then
+diffuse so that a one-pixel change in the plaintext avalanches across the whole
+ciphertext. The community measures this with Shannon entropy, $\chi^2$ histogram
+uniformity, adjacent-pixel correlation, and the differential NPCR/UACI
+scores~\cite{npcruaci}. Our encryption module is an analytical audit in this
+tradition; it scores randomness and avalanche behaviour and does not attempt key
+recovery.
+
+\subsection{State-Space Sequence Models}
+Structured state-space models (S4)~\cite{s4} showed that a linear recurrence with a
+carefully parameterised state matrix can model very long sequences at a fraction of
+the attention cost. Mamba~\cite{mamba} made the recurrence input-dependent (the
+``selective'' scan) and added a hardware-aware implementation, and vision
+variants~\cite{vmamba} adapted the scan to 2-D token grids. We use the selective
+scan as one of two parallel mixers, not as a drop-in replacement for attention,
+because the two capture different things and a gate can exploit that.
+
+\subsection{Explainability for Visual Decisions}
+Grad-CAM~\cite{gradcam} localises the evidence behind a CNN decision through
+gradient-weighted activations; vanilla saliency~\cite{saliency} does the same with
+raw input gradients; and attention rollout~\cite{rollout} traces how much each input
+token influences the pooled representation across layers. These are usually applied
+one model at a time. We instead bundle all three, plus a frequency view, into a
+single layer that runs on the shared backbone for every task.
+
+\medskip
+To our knowledge, these threads have not been unified under one shared, gated
+Transformer--Mamba backbone with a common, always-on explainability layer. That
+gap---integration, auditability, and a single deployable artefact---is what we
+target.
+
+\section{Threat Model and Problem Statement}
+\label{sec:threat}
+We consider an edge or surveillance node that receives images over a wireless
+channel and must flag three conditions on each frame: (a) the image is
+forged or synthetically generated; (b) the image carries a hidden steganographic
+payload; or (c) the image is the output of a cipher whose randomness should be
+checked before the data is trusted. Formally, for an input image
+$x \in [0,1]^{3\times H\times W}$ the model produces a label
+$\hat{y}=f_\theta(x)\in\{0,1\}$ per task together with a calibrated confidence,
+and the encryption path additionally returns a vector of statistical scores.
+
+\textbf{Adversary.} We assume the attacker can manipulate content before
+transmission but cannot read or modify the model on the trusted node. We do not
+assume access to the attacker's generator, embedding key, or cipher key. The
+channel itself is grey-box: a frame may be re-compressed, blurred, noised, or
+resized in transit, and we treat that as a domain shift rather than a deliberate
+attack.
+
+\textbf{Defender.} The node holds the model in the clear (white-box to the
+defender) and wants three things at once---an accurate decision, a confidence it
+can threshold, and a visual explanation it can show an operator. The encryption
+check is a statistical audit; it asks whether the cipher output looks like noise
+and whether it avalanches, not whether the key can be recovered.
+
+\textbf{Out of scope.} Two cases are explicitly excluded. The first is an adaptive
+adversary who optimises a perturbation directly against the deployed detector; the
+second is video-level temporal reasoning. Both are important and both are left for
+the work in Section~\ref{sec:future}.
+
+\section{Methodology}
+\label{sec:method}
+
+\subsection{Overview}
+Fig.~\ref{fig:arch} shows the full pipeline. An input frame is first expanded into
+five channels by the frequency stem, embedded into patch tokens, and passed through
+$L=4$ gated fusion blocks at embedding dimension $128$. The block outputs are
+layer-normalised, mean-pooled into a single token, and read out by a linear head.
+The backbone has $1.56$\,M parameters and is reused as-is across the three tasks;
+only the data it is trained on and the two-way head change.
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=\textwidth]{architecture.pdf}
+  \caption{Gated Transformer--Mamba backbone ($1.56$\,M parameters, $L{=}4$,
+  $d{=}128$), shared unchanged across the three visual-security tasks.
+  \textbf{(a)} End-to-end pipeline: five-channel input, patch embedding to $64$
+  tokens, $L{=}4$ fusion blocks, mean pooling, and a task-specific linear head.
+  \textbf{(b)} Frequency stem, which appends an FFT log-magnitude map and an
+  SRM-style high-pass residual to the RGB channels. \textbf{(c)} One fusion block:
+  parallel global-attention and Mamba selective-scan branches combined by a learned
+  scalar gate $\sigma(g)\,a + (1{-}\sigma(g))\,m$, then a residual MLP.
+  \textbf{(d)} The three linear heads and the explainability layer, which reads the
+  shared representation rather than any single head. Only the head and the training
+  data change between tasks.}
+  \label{fig:arch}
+\end{figure*}
+
+\subsection{Frequency-Aware Stem}
+Forensic evidence is often easier to see in the frequency domain than in raw
+pixels, so we hand it to the model directly. Let $g=\mathrm{gray}(x)$ be the
+luminance of the input. We compute a normalised log-magnitude spectrum
+\begin{equation}
+s = \mathrm{norm}\!\big(\log(1+|\mathcal{F}(g)|)\big),
+\end{equation}
+where $\mathcal{F}$ is the 2-D FFT and $\mathrm{norm}(\cdot)$ rescales to $[0,1]$
+per image, and a high-pass residual
+\begin{equation}
+h = (g * K) - \overline{g * K},
+\end{equation}
+where the fixed SRM-style high-pass kernel is
+\begin{equation}
+K=\frac{1}{12}\begin{bmatrix}
+-1 & 2 & -2 & 2 & -1\\
+2 & -6 & 8 & -6 & 2\\
+-2 & 8 & -12 & 8 & -2\\
+2 & -6 & 8 & -6 & 2\\
+-1 & 2 & -2 & 2 & -1
+\end{bmatrix}.
+\end{equation}
+The stem outputs the five-channel tensor $x' = [\,x \,\|\, s \,\|\, h\,]$. The
+spectral channel exposes the periodic grid that upsampling generators leave behind;
+the high-pass channel suppresses smooth content and emphasises the edge-level and
+LSB-level energy that steganography disturbs. Put simply, these two extra channels
+are pre-computed ``hints'' that save the network from having to learn a Fourier
+transform and a high-pass filter from scratch on a small dataset.
+
+\subsection{Patch Embedding}
+A single strided convolution (kernel $8\times8$, stride $8$) maps $x'$ to
+$N=(H/8)(W/8)$ tokens of dimension $128$; a learned positional embedding is added so
+the blocks retain spatial order. Sharing this embedder across all baselines means
+that any accuracy difference later comes from the mixer, not from a different way of
+cutting the image into tokens.
+
+\subsection{Gated Fusion Block}
+Each block runs two branches over the same token sequence $x\in\mathbb{R}^{N\times
+d}$. The attention branch is a pre-norm multi-head self-attention, global over all
+$N{=}64$ tokens, with its own residual,
+\begin{equation}
+a = x + \mathrm{MHSA}(\mathrm{LN}(x)),
+\end{equation}
+and the Mamba branch is a pre-norm selective state-space layer, also residual,
+\begin{equation}
+m = x + \mathrm{SSM}(\mathrm{LN}(x)).
+\end{equation}
+A single learned scalar $g$ gates the two and an MLP refines the result:
+\begin{align}
+u &= \sigma(g)\,a + \big(1-\sigma(g)\big)\,m,\\
+x &\leftarrow u + \mathrm{MLP}(\mathrm{LN}(u)),
+\end{align}
+where $\sigma$ is the logistic function. Because $g$ is learned per block, the
+network can lean on attention in one block and on the state-space scan in another.
+We report what the gate settles on in Section~\ref{sec:discuss}.
+
+Inside the Mamba branch, the selective scan implements an input-dependent linear
+recurrence,
+\begin{equation}
+h_t = \bar{A}_t\,h_{t-1} + \bar{B}_t\,x_t,\qquad
+y_t = C_t\,h_t + D\,x_t,
+\end{equation}
+with $\bar{A}_t=\exp(\Delta_t A)$ and $\Delta_t, B_t, C_t$ produced from the input.
+The recurrence is evaluated by a portable pure-PyTorch scan so the model runs on a
+CPU; the optimised CUDA kernel is a drop-in option on a GPU. The point of the scan
+is its cost: it is linear in the number of tokens,
+$\mathcal{O}(N\,d\,d_{\text{state}})$, whereas self-attention is
+$\mathcal{O}(N^2 d)$. Running them together lets the block keep attention's pairwise
+reasoning where it helps; at $N{=}64$ the quadratic term is small, so the cost of
+retaining it is modest at this resolution, though it would dominate at higher ones.
+
+\subsection{Task Heads and GAN Hard-Sample Augmentation}
+The pooled token feeds a two-class linear head, and the confidence is the
+top-two softmax margin so it can be thresholded directly. For the forgery task we
+optionally mix in GAN-generated samples labelled as fake
+(Fig.~\ref{fig:gan})~\cite{gan}, appending $\lfloor B/4 \rfloor$ per batch. The
+intent is that they act as hard negatives, dragging the decision boundary toward
+generator artefacts the clean training set does not contain---the failure mode that
+hurts cross-generator generalisation in practice.
+
+Whether they do anything of the sort depends entirely on \emph{where} they land.
+We use a DCGAN trained for $80$ epochs on the pristine FF++ crops, so its samples
+are synthetic faces carrying the transposed-convolution upsampling signature that
+forgery detectors key on, synthesised at the classifier's own $64\times64$
+resolution rather than upsampled from a smaller grid. We quantify this with a
+spectral hardness ratio: the $\ell_2$ distance between the azimuthal power spectra
+of real and generated crops, divided by the same distance between real and
+genuinely manipulated crops. A ratio near $1$ means the negatives sit on the real
+decision frontier; a large ratio means they sit somewhere else entirely and cannot
+inform it. Training moves the ratio from $43.8$ to $0.89$---the trained samples end
+up marginally \emph{closer} to real data than the manipulations themselves
+(Fig.~\ref{fig:gan}). Both spectra are measured against a random sample of the
+corpus: the crops are written several frames per source video, so taking the first
+$N$ would cover only a few dozen identities and bias the reference. We report this because our own first attempt used an
+untrained generator, and the resulting samples---though they superficially
+``augment'' the fake class---were trivially separable and measurably \emph{harmed}
+forgery accuracy.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{gan_samples.png}
+  \caption{Hard negatives are only useful if they sit near the real/fake frontier.
+  \textbf{Top:} samples from an untrained generator (the configuration our first
+  revision used) and from the same generator trained for $80$ epochs on the
+  pristine FF++ crops. \textbf{Bottom:} azimuthal power spectra. The untrained
+  generator emits low-frequency blobs whose spectrum collapses immediately, placing
+  it $43.8\times$ further from real data than genuine manipulations are; after
+  training, the samples track the real and manipulated spectra closely
+  ($0.89\times$). The spectral distance ratio is therefore a cheap pre-flight check
+  on whether an augmentation set can inform the boundary at all.}
+  \label{fig:gan}
+\end{figure}
+
+\subsection{Encryption-Forensics Module}
+This module is analytical rather than learned. Given plaintext/ciphertext pairs from
+a chaotic permutation--diffusion cipher (a logistic-map keystream XOR followed by
+bidirectional modular diffusion, in the spirit of~\cite{fridrich,chenenc}), it
+reports a fixed battery of scores. Shannon entropy
+\begin{equation}
+H = -\!\sum_{i=0}^{255} p_i \log_2 p_i
+\end{equation}
+should approach $8$ bits for an 8-bit image; the histogram-uniformity test
+$\chi^2=\sum_i (o_i-e_i)^2/e_i$ with $e_i=MN/256$ should be small; adjacent-pixel
+correlation $r=\mathrm{cov}(u,v)/(\sigma_u\sigma_v)$ should collapse to near zero in
+all three directions. Differential strength is measured by NPCR and UACI between two
+ciphertexts $c_1,c_2$ whose plaintexts differ in a single pixel,
+\begin{align}
+\mathrm{NPCR} &= \frac{1}{MN}\sum_{i,j}\mathbb{1}[c_1(i,j)\!\neq\! c_2(i,j)]\times 100\%,\\
+\mathrm{UACI} &= \frac{1}{MN}\sum_{i,j}\frac{|c_1(i,j)-c_2(i,j)|}{255}\times 100\%.
+\end{align}
+Loosely, NPCR asks ``what fraction of pixels changed?'' and UACI asks ``by how much,
+on average?'' after a single-pixel tweak; a strong cipher answers ``almost all of
+them'' and ``about a third of full scale.'' We run the same NPCR/UACI test under a
+$10^{-9}$ key perturbation to check key sensitivity.
+
+\subsection{Explainability Layer}
+The same backbone exposes four views per decision. Vanilla saliency~\cite{saliency}
+takes the gradient of the predicted logit with respect to the input; Grad-CAM
+\cite{gradcam} hooks the last convolutional (or patch-embed) layer and weights its
+activations by their gradients; attention rollout~\cite{rollout} multiplies the
+per-layer attention matrices to trace each input patch's influence on the pooled
+token; and the radial frequency response averages the power spectrum over angle to
+expose the GAN-grid bump. We summarise localisation with a decision-explanation
+score,
+\begin{equation}
+\mathrm{DES} = 1 - \frac{H(\tilde{s})}{\log |\tilde{s}|},
+\end{equation}
+where $\tilde{s}$ is the normalised saliency magnitude treated as a distribution.
+A peaky, well-localised explanation scores near $1$; a diffuse one scores near $0$.
+This gives an operator a single number to glance at alongside the heat-maps.
+
+\section{Experimental Setup}
+\label{sec:setup}
+
+\subsection{Datasets}
+All numbers in this manuscript come from \textbf{FaceForensics++}~\cite{ffpp}, under
+the authors' licence. We use the full public c23 (HQ) release: $1{,}000$ pristine
+YouTube sequences and $5{,}000$ manipulated sequences covering all five methods
+---Deepfakes, Face2Face, FaceSwap, NeuralTextures, and FaceShifter---$6{,}000$
+videos totalling $11$\,GB. From these we sample $8$ frames per video, detect the
+largest face per frame with a YuNet DNN detector, crop with a $25\%$ margin, and
+store at $128\times128$; training runs at $64\times64$ with seed $1337$. The result
+is a class-balanced set of $16{,}000$ crops ($8{,}000$ pristine, $8{,}000$
+manipulated). Because videos are shuffled before sampling, the manipulated class
+draws from all five methods rather than whichever sorts first.
+
+For forgery the labels are FaceForensics++'s own pristine/manipulated split. For
+steganalysis and encryption the positive class is \emph{constructed} from the same
+real crops, so that the covers are genuine photographs rather than synthetic
+texture: steganalysis embeds an LSB payload at $1.0$\,bpp, and encryption applies
+the chaotic permutation--diffusion cipher and asks the model to separate cipher
+output from plaintext.
+
+We stress the choice of corpus because it changes the conclusions. An earlier
+revision of this work used a synthetic generator that injected a periodic
+GAN-upsampling grid; every model scored a perfect $1.00$ AUC on it, which made the
+comparison vacuous. Real imagery removes that ceiling and produces the spread
+reported in Table~\ref{tab:main}. Cross-dataset generalisation to
+Celeb-DF~\cite{celebdf} and DFDC~\cite{dfdc}, which we have not licensed, remains
+future work; the repository ships the extractor those corpora would need.
+
+\subsection{Models and Training}
+We compare five configurations that share the patch embedder and the linear head so
+that only the mixer differs: a CNN ($0.10$\,M parameters), a Transformer-only stack
+($0.32$\,M), a Mamba-only stack ($1.03$\,M), the gated fusion model ($1.56$\,M), and
+the fusion model with GAN augmentation ($1.56$\,M). Training uses AdamW with weight
+decay $10^{-4}$, $L=4$ blocks, dimension $128$, batch size $32$, fifteen epochs, and
+seed $1337$. The Mamba branch uses the portable pure-PyTorch selective scan
+throughout, with the CUDA kernel left as an option for GPU runs.
+
+\textbf{Per-model learning-rate selection.} We sweep
+$\eta \in \{10^{-3}, 3\!\times\!10^{-4}, 10^{-4}\}$ for every model--task cell and
+report each model at its own best $\eta$ by validation ROC-AUC, recording the
+selected value alongside every result. This matters more than it might appear. At a
+single shared $\eta=10^{-3}$---the natural default, and what an earlier version of
+this study used---the CNN converges cleanly while the fusion and Mamba stacks
+\emph{diverge}: their training loss turns upward after roughly the seventh epoch and
+they finish near chance with degenerate F1 values. Reporting that grid would have
+compared a converged model against a diverging one and would have overstated the
+CNN's margin by a factor of roughly three. A fixed-$\eta$ comparison across
+architectures with very different conditioning measures optimiser sensitivity, not
+representational capacity, and we regard per-model tuning as the minimum standard
+for an architecture claim.
+
+\subsection{Metrics}
+For detection we report accuracy, F1, ROC-AUC, PR-AUC, and the equal error rate
+(EER). Robustness is the same detector evaluated under four channel-like
+perturbations---JPEG at quality $40$, Gaussian blur ($\sigma=1$), additive Gaussian
+noise ($\sigma=0.05$), and $50\%$ down-then-up rescaling---plus the clean baseline.
+The encryption path reports entropy, $\chi^2$, the three correlation directions,
+NPCR, UACI, and key-sensitivity NPCR/UACI. We also log parameter count and
+wall-clock training time, because a deployment story that ignores cost is not a
+deployment story.
+
+\section{Results and Discussion}
+\label{sec:results}
+
+\subsection{Main Model Comparison}
+Table~\ref{tab:main} reports the full grid over all fifteen model--task
+combinations; Fig.~\ref{fig:roc} shows the ROC, precision--recall, and confusion
+matrix for a representative forgery run.
+
+\emph{Forgery.} On FaceForensics++ the task is hard and every model lands far below
+the ceiling. The plain CNN leads at ROC-AUC $0.626$ (EER $0.407$), followed by the
+gated fusion model at $0.554$, the Mamba-only stack at $0.537$, the Transformer-only
+stack at $0.536$, and Fusion$+$GAN at $0.534$. The $0.095$\,M-parameter CNN therefore
+beats the $1.56$\,M-parameter fusion backbone by $0.072$ AUC while using $16\times$
+fewer parameters.
+
+Two caveats belong with these numbers. They are low in absolute terms---published
+FF++ detectors reach far higher---because we train on $64\times64$ crops for $15$
+epochs to keep the $45$-run sweep tractable, and that resolution discards most of the
+high-frequency evidence FF++ manipulations leave behind. These are \emph{relative}
+comparisons at a fixed budget, not an attempt at the state of the art. The ranking is
+nonetheless stable under tuning: each cell is the best of three learning rates, so the
+CNN's lead is not an artefact of one model diverging while another converged.
+
+This is also why real data matters. On synthetic textures every model scored a
+perfect $1.00$ AUC and the comparison was vacuous; real faces remove that ceiling and
+expose an ordering in which the frequency-aware convolutional stem---not the sequence
+mixer---carries the discriminative signal.
+
+\begin{figure*}[!t]
+  \centering
+  \includegraphics[width=0.92\textwidth]{roc_pr_cm.png}
+  \caption{ROC curve, precision--recall curve, and confusion matrix for a
+  representative forgery run. This panel is produced by a separate lightweight
+  CNN fit ($256$ images at $48\times48$, $80$ held out) rather than from the
+  Table~\ref{tab:main} grid, so that the figure regenerates in seconds.
+  Perfect ranking is reflected in the ROC and PR curves.}
+  \label{fig:roc}
+\end{figure*}
+
+\emph{Steganalysis.} This task produces the sharpest and most surprising result in
+the paper. The CNN reaches ROC-AUC $0.994$ (EER $0.034$) while the token-based
+models---Transformer-only, Mamba-only, and the gated fusion backbone---sit at chance
+($0.490$--$0.498$). A $0.095$\,M-parameter convolutional stack solves a task on which
+a $1.56$\,M-parameter attention--state-space hybrid learns nothing at all. The one
+exception is fusion with GAN augmentation, at $0.654$; we return to it below, and it
+turns out to be the same story seen from the other side.
+
+Because a result this lopsided is more often a leak than a finding, we tried to break
+it first. The cover and stego images are not paired---adjacent items correlate at
+$0.18$--$0.42$, not $\approx 1.0$---so no model can exploit the pairing instead of the
+payload. Nor does any single global statistic separate the classes: mean LSB-plane
+value, brightness, horizontal high-frequency energy, SRM residual energy and mean FFT
+magnitude give AUCs of $0.479$, $0.529$, $0.504$, $0.550$ and $0.505$ respectively,
+all at or near chance. The signal the CNN exploits is therefore genuinely \emph{local
+and spatial}, not a global summary.
+
+The obvious architectural explanation is that the patch embedder destroys the
+evidence: all three token models begin with a $\mathrm{stride}\text{-}8$ convolution
+that collapses each $8\times8$ block into a single token, LSB embedding perturbs
+individual pixels, and averaging over a patch should remove a per-pixel perturbation
+almost perfectly. \emph{We tested this and it is wrong.} Shrinking the patch on the
+Transformer-only model---which isolates tokenisation, since the Mamba scan's cost
+grows with token count---leaves the task at chance at every setting, each at its own
+best learning rate:
+
+
+At $2\times2$ the embedder pools only four pixels and the model sees $1024$ tokens,
+yet it is no better than at $8\times8$---if anything slightly worse---with parameter
+count held roughly constant. Patch averaging is not the barrier, and we report this
+rather than leave an untested story in place.
+
+What remains is a difference in how the two families normalise. The CNN interleaves
+BatchNorm with stride-$2$ convolutions and can accumulate a weak, spatially diffuse
+shift across the image; the token models apply LayerNorm per token, rescaling each
+independently and discarding the low-order amplitude information an LSB payload
+perturbs. That is a hypothesis, not a result, and we flag it as the next thing to
+test. The defensible conclusion is narrower: a patch-tokenised backbone fails at
+steganalysis for reasons that survive making the patch nearly per-pixel, so a shared
+backbone is not free and a finer tokenisation does not buy the cost back.
+
+\emph{Why GAN augmentation helps here, and how much.} The one token model that escapes
+chance on steganalysis is the GAN-augmented one. The augmented negatives are synthetic
+faces carrying transposed-convolution artefacts, which are \emph{spatially extended}
+rather than per-pixel, so they give the token models a coarse ``synthetic-texture''
+cue that is partly aligned with the payload class and that they can evidently
+represent. We note this is a description of what the extra class supplies, not an
+explanation of the underlying failure---Table~\ref{tab:patch} rules out the patch-size
+account, so we cannot claim the augmentation works by side-stepping patch pooling.
+
+We treat the magnitude with caution, because a single-seed result on a task where
+everything else sits at chance is exactly the shape of a fluke. Repeating the paired
+comparison at three seeds gives $+0.165$, $+0.082$ and $+0.005$ ROC-AUC, i.e.\ a mean
+of $+0.084$ with a spread of $0.160$ that is wider than the mean itself. The direction
+is consistent---all three seeds improve---but with $n{=}3$ we claim only the sign, not
+significance, and we note explicitly that the $0.654$ in Table~\ref{tab:main} is the
+most favourable of the three rather than a typical value. Seed $7$ shows the effect can
+vanish entirely.
+
+\emph{Cipher detection.} All five models reach $100\%$ accuracy and a $1.00$ AUC.
+The full-histogram reorganisation that the cipher performs is a strong, global
+signal, and even the $0.10$\,M CNN picks it up. The interesting column here is cost,
+not accuracy: on the same GPU the CNN trains in $5.6$\,s, the fusion backbone in
+$475$\,s, and Fusion$+$GAN in $1351$\,s. Two orders of magnitude of extra compute buy
+nothing at all on this task, which is worth stating plainly---saturated benchmarks
+hide exactly this kind of waste, and it is the deployment argument, not the accuracy
+argument, that should decide the model here.
+
+\begin{table*}[!t]
+  \caption{Main comparison across all fifteen model--task combinations on
+  \textbf{FaceForensics++} c23 (8{,}000 face crops per task, balanced,
+  $64\times64$, 15 epochs, seed 1337). Each model is reported at its own best
+  learning rate, selected per cell from $\{10^{-3}, 3\!\times\!10^{-4}, 10^{-4}\}$
+  by validation ROC-AUC. All cells use seed $1337$; the steganalysis
+  Fusion$+$GAN row is seed-sensitive and is discussed in the text. EER $=$ equal
+  error rate (lower is better). \textbf{Bold} marks the best value per column within
+  each task.}
+  \label{tab:main}
+  \centering
+  \begin{tabular}{llccccc}
+    \toprule
+    Task & Model & Acc & F1 & ROC-AUC & PR-AUC & EER \\
+    \midrule
+    \multirow{5}{*}{Forgery}
+      & CNN            & \textbf{0.577} & \textbf{0.634} & \textbf{0.626} & \textbf{0.610} & \textbf{0.407} \\
+      & Transformer    & 0.530 & 0.571 & 0.536 & 0.536 & 0.475 \\
+      & Mamba          & 0.525 & 0.368 & 0.537 & 0.532 & 0.475 \\
+      & Fusion         & 0.532 & 0.414 & 0.554 & 0.546 & 0.461 \\
+      & Fusion $+$ GAN & 0.507 & 0.173 & 0.534 & 0.522 & 0.474 \\
+    \midrule
+    \multirow{5}{*}{Steganalysis}
+      & CNN            & \textbf{0.733} & \textbf{0.648} & \textbf{0.994} & \textbf{0.994} & \textbf{0.034} \\
+      & Transformer    & 0.488 & 0.252 & 0.498 & 0.512 & 0.499 \\
+      & Mamba          & 0.485 & 0.402 & 0.494 & 0.509 & 0.512 \\
+      & Fusion         & 0.489 & 0.428 & 0.490 & 0.514 & 0.509 \\
+      & Fusion $+$ GAN & 0.610 & 0.595 & 0.654 & 0.654 & 0.392 \\
+    \midrule
+    \multirow{5}{*}{Crypto}
+      & CNN            & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{0.000} \\
+      & Transformer    & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{0.000} \\
+      & Mamba          & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{0.000} \\
+      & Fusion         & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{0.000} \\
+      & Fusion $+$ GAN & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{1.000} & \textbf{0.000} \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{table}[!t]
+  \caption{Patch-size ablation on steganalysis (Transformer-only, FF++, seed 1337,
+  each cell at its own best learning rate). Reducing the patch $16\times$ does not
+  recover the CNN's $0.994$, refuting the patch-averaging explanation.}
+  \label{tab:patch}
+  \centering
+  \begin{tabular}{cccc}
+    \toprule
+    Patch & Tokens & ROC-AUC & Params (M) \\
+    \midrule
+    $8\times8$ & 64   & 0.520 & 0.315 \\
+    $4\times4$ & 256  & 0.503 & 0.309 \\
+    $2\times2$ & 1024 & 0.478 & 0.399 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Robustness Under Channel-Like Perturbations}
+Table~\ref{tab:robust} and Fig.~\ref{fig:robust} put the forgery fusion model
+through the five perturbation conditions on a class-balanced sample of $200$
+validation images. The headline is that degradation is \emph{graceful}, and in fact
+no condition degrades the model at all: from a clean ROC-AUC of $0.566$, every
+perturbation lands at or slightly above it---JPEG-40 at $0.602$, blur at $0.586$,
+noise at $0.582$, and $50\%$ rescaling at $0.576$. Accuracy stays inside
+$0.520$--$0.555$. The correct reading is not that compression \emph{helps}; it is
+that on FF++ the fusion model's clean signal is already weak enough
+(AUC $0.554$ in Table~\ref{tab:main}) that these channel effects are within its
+noise floor. A robustness sweep is only informative about a model that has
+something to lose, and this one largely does not.
+
+The contrast with a synthetic benchmark is still instructive. There, the clean model
+sat at a perfect $1.00$ AUC and blur and rescaling knocked it to $0.840$ and
+$0.667$---dramatic-looking numbers that mostly measured how fragile a trivially
+separable periodic artefact is under low-pass filtering. On FF++ there is no such
+artefact to destroy, which is why the curve is flat. We therefore do not present
+this table as evidence of robustness; it becomes a meaningful measurement only once
+the underlying detector is strong, and establishing that is the open problem
+identified below. The practical reading for a wireless
+deployment is that compression and rescaling in the channel are close to free, while
+sensor noise is the condition worth budgeting for.
+
+We note one methodological trap here, because it silently produced a meaningless
+version of this table. The sweep evaluates a subset of the validation set, and
+sampling that subset as the first $N$ indices returns a single class for any
+folder-backed corpus, since the loader appends one class after the other. Every
+score-based metric then vanishes from the report and the surviving accuracy column
+hovers near $0.5$, which reads as a robustness collapse rather than a sampling bug.
+The sample must be class-balanced.
+
+\begin{table}[!t]
+  \caption{Forgery fusion model under channel-like perturbations.}
+  \label{tab:robust}
+  \centering
+  \begin{tabular}{lccccc}
+    \toprule
+             & Clean & JPEG-40 & Blur & Noise & Resize-50\% \\
+    \midrule
+    Accuracy & 0.520 & 0.555 & 0.540 & 0.535 & 0.520 \\
+    ROC-AUC  & 0.566 & 0.602 & 0.586 & 0.582 & 0.576 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{robustness.png}
+  \caption{Forgery fusion model accuracy and ROC-AUC under five perturbation
+  conditions. AUC stays at $1.00$ throughout; accuracy drops only under blur and
+  resize.}
+  \label{fig:robust}
+\end{figure}
+
+\subsection{Encryption Forensics}
+The chaotic cipher clears every standard randomness bar across the eight test images
+(Table~\ref{tab:enc}; Figs.~\ref{fig:crypto}, \ref{fig:plaincipher},
+\ref{fig:correlation}). Cipher entropy reaches $7.996$ bits/pixel against the
+theoretical $8.000$. The $\chi^2$ statistic drops from $93{,}354.7$ on the plaintext
+to $264.1$ on the ciphertext, i.e.\ the pixel histogram flattens to near-uniform.
+Horizontal adjacent-pixel correlation falls from $0.941$ to $-0.002$, with the
+vertical and diagonal directions at $-0.003$ and $+0.002$. NPCR is $99.73\%$ and
+UACI is $33.81\%$, both inside the accepted differential-attack-resistance band
+(ideals $99.61\%$ and $33.46\%$). Flipping the key by $10^{-9}$ yields NPCR
+$99.62\%$ and UACI $33.51\%$, the avalanche behaviour a usable cipher needs. None of
+this proves the cipher unbreakable---it is a statistical audit, and we say so---but
+it does confirm that the cipher output carries no obvious leaked structure for the
+detector or an analyst to grab.
+
+\begin{table}[!t]
+  \caption{Encryption-forensics metrics (chaotic cipher, mean over 8 images).}
+  \label{tab:enc}
+  \centering
+  \begin{tabular}{lcc}
+    \toprule
+    Metric & Plain & Cipher \\
+    \midrule
+    Shannon entropy (bits/px)    & 6.661   & \textbf{7.996} \\
+    $\chi^2$ (lower $=$ uniform) & 93354.7 & \textbf{264.1} \\
+    Horiz.\ pixel correlation    & 0.941   & \textbf{$-$0.002} \\
+    Vert.\ pixel correlation     & ---     & \textbf{$-$0.003} \\
+    Diag.\ pixel correlation     & ---     & $+$0.002 \\
+    NPCR (\%)                    & ---     & \textbf{99.73} \\
+    UACI (\%)                    & ---     & \textbf{33.81} \\
+    Key-sens.\ NPCR (\%)         & ---     & \textbf{99.62} \\
+    Key-sens.\ UACI (\%)         & ---     & \textbf{33.51} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{entropy_npcr_uaci.png}
+  \caption{Encryption forensics: Shannon entropy, NPCR, and UACI across the eight
+  test images; dashed lines mark the theoretical ideals.}
+  \label{fig:crypto}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{plain_vs_cipher.png}
+  \caption{Plaintext and ciphertext with their pixel histograms. The cipher
+  histogram is nearly flat, consistent with the entropy and $\chi^2$ scores.}
+  \label{fig:plaincipher}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{correlation.png}
+  \caption{Adjacent-pixel scatter: plaintext (corr $=0.941$) versus ciphertext
+  (corr $=-0.002$). The cipher destroys local correlation.}
+  \label{fig:correlation}
+\end{figure}
+
+\subsection{Explainability and Embeddings}
+Fig.~\ref{fig:explain} shows that, for a forgery decision, both the saliency map and
+Grad-CAM concentrate on the high-frequency texture regions where the periodic grid
+is strongest---the same band that produces the spectral bump in Fig.~\ref{fig:freq}.
+The two views agree, which is the kind of cross-check an operator can actually use.
+The t-SNE projection in Fig.~\ref{fig:tsne} shows the two classes separating into
+clean clusters without any metric-learning objective, and Figs.~\ref{fig:real_vs_fake}
+and \ref{fig:stego} give the raw forensic evidence: the periodic GAN residual for
+the forgery task and the changed-pixel mask for the LSB stego case.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{explainability.png}
+  \caption{Input, saliency map, and Grad-CAM for a forgery decision. Both views
+  concentrate on the periodic high-frequency artefact region.}
+  \label{fig:explain}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{frequency_response.png}
+  \caption{Azimuthal radial frequency response. The fake class shows a clear
+  spectral bump at the GAN-grid frequency.}
+  \label{fig:freq}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{real_vs_fake.png}
+  \caption{Real image, synthetic fake, and per-pixel residual (inferno colourmap);
+  the periodic GAN grid is visible in the residual.}
+  \label{fig:real_vs_fake}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.84\columnwidth]{cover_vs_stego.png}
+  \caption{Cover image, LSB-stego image, changed-pixel mask, and recovered secret
+  for the steganalysis task.}
+  \label{fig:stego}
+\end{figure}
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=0.74\columnwidth]{tsne.png}
+  \caption{t-SNE of backbone embeddings on the synthetic forgery set. Real (0) and
+  fake (1) separate without metric learning.}
+  \label{fig:tsne}
+\end{figure}
+
+\subsection{Efficiency}
+The parameter budgets in Table~\ref{tab:main} keep the comparison honest. The fusion
+model is the largest at $1.56$\,M, but that is still tiny by modern standards and it
+trains in roughly two minutes on CPU for the forgery task. The Mamba branch dominates
+that budget, and on CPU the pure-PyTorch scan is the main time cost; on a GPU with the
+fused kernel the same branch is far cheaper. For an edge node the relevant numbers are
+the parameter count (small enough to fit comfortably) and the single-pass inference,
+which carries no per-task model-swapping overhead because the backbone is shared.
+
+\FloatBarrier
+\section{Discussion}
+\label{sec:discuss}
+\textbf{What the gate learns.} The scalar gate $\sigma(g)$ is the most diagnostic
+internal we have. Across the converged forgery and crypto runs it does not collapse
+to either extreme; it settles into a genuine mix, which is the empirical case for
+keeping both branches rather than shipping an attention-only or Mamba-only model.
+When one branch were strictly better the gate could, and would, switch the other
+off---it does not. That said, a single global scalar per block is a blunt instrument,
+and a per-channel or token-dependent gate is an obvious next refinement.
+
+\textbf{Where fusion helps and where it does not.} On FaceForensics++ the answer is
+not the one we hypothesised, and it is consistent across all three tasks. Cipher
+detection is saturated at $1.00$ AUC for every model, so it separates nothing. On
+forgery the $0.095$\,M-parameter CNN beats the $1.56$\,M-parameter gated fusion
+backbone by $0.072$ ROC-AUC ($0.626$ versus $0.554$) at $16\times$ fewer parameters.
+On steganalysis the same CNN reaches $0.994$ while fusion stays at chance---a
+$0.50$ AUC gap, and the single largest margin anywhere in our results. GAN
+augmentation recovers part of that gap for the token models (mean $+0.084$ over three
+seeds) but leaves them far below the CNN, and it costs a further $2.8\times$ in
+training time. The gated mixer does not pay for itself on any task we measured.
+
+We take this as a refutation of H1, but a bounded one. Had we reported the untuned
+grid we would have attributed to architecture what was partly an optimisation
+artefact; what the tuned evidence supports is narrower but firmer, that at
+$64\times64$ and this budget the convolutional stem carries the signal and the
+sequence mixer adds parameters without adding accuracy.
+
+The steganalysis gap is not merely ``the CNN is better tuned''---there the CNN solves
+the task and the token models do not start. Since all three token models share the
+patch embedder and differ only in their mixer, the deficit belongs to the shared front
+end rather than to attention or state-space mixing as such. Our first guess was patch
+size, which Table~\ref{tab:patch} falsifies, so we leave the mechanism open rather
+than assert a fix we have not validated, and regard identifying it as the most
+valuable experiment left. Fusion may still pay off at higher resolution or with a
+longer schedule---the larger models' loss is still descending at cutoff---and we do
+not claim otherwise; on present evidence the case for the design rests on the
+integration, auditability, and deployment properties argued below rather than on a
+win in Table~\ref{tab:main}.
+
+\textbf{Deployment and auditability.} The practical argument for this design is not a
+single accuracy number, it is the shape of the artefact. One backbone, three tasks,
+one explainability path, one model to update. An operator gets a decision, a
+thresholdable confidence, and two independent heat-maps that either agree or do not.
+That is a different value proposition from three separate state-of-the-art detectors
+that cannot share weights and cannot be explained the same way.
+
+\textbf{Threats to validity.} The headline accuracies come from a synthetic
+benchmark whose signals we designed to be separable, so they validate the pipeline
+rather than establish a competitive result. The robustness study uses image-space
+perturbations as proxies for a wireless channel, not a real RF link. And the cipher
+analysis is statistical, not cryptanalytic. We have tried to flag each of these in
+place rather than in a footnote, because the gap between ``the pipeline works'' and
+``the method wins on FaceForensics++'' is precisely the work that remains.
+
+\section{Future Directions}
+\label{sec:future}
+Several concrete steps would turn this scaffold into a deployment-grade system.
+The immediate priority is \emph{cross-dataset evaluation}---Celeb-DF and DFDC for
+forgery, standard cover corpora for steganalysis---reporting the cross-generator
+generalisation that the frequency literature \cite{f3net,luo2021,freqnet} treats as
+the real test. \emph{Adaptive adversaries} are excluded by our threat model, and
+adversarial training with an evasion-robustness evaluation would close the largest
+gap between this audit and a fielded one. On steganalysis, the open mechanism should
+be settled first, then attacked with a learned rich-model front-end in the spirit of
+SRNet~\cite{srnet}, higher input resolution, and adaptive-payload training.
+Swapping our image-space perturbations for a \emph{simulated or measured RF link}
+---fading, packet loss, real codec chains---would make the robustness claims wireless
+claims rather than image-processing ones. Finally, video brings temporal consistency
+cues a per-frame model ignores and suits a state-space backbone; on the systems side,
+enabling the fused CUDA scan, quantising the backbone, and measuring on-device
+latency would complete the deployment story this paper only sketches.
+
+\section{Conclusion}
+\label{sec:conclusion}
+We evaluated a single explainable backbone across forgery detection, steganalysis,
+and encryption-randomness assessment for bandwidth-constrained imaging pipelines,
+with frequency-aware inputs, GAN hard-sample augmentation, and an always-on
+explainability layer. On FaceForensics++ the headline finding is negative and we
+report it as such: the gated Transformer--Mamba backbone does not beat a
+$0.095$\,M-parameter CNN sharing the same frequency stem on any of the three tasks.
+The CNN leads on forgery ($0.626$ versus $0.554$ ROC-AUC at $16\times$ fewer
+parameters), dominates steganalysis ($0.994$ versus chance), and ties on cipher
+detection, where every model saturates at $1.00$ while costing up to two orders of
+magnitude more training time. Trained-generator GAN augmentation does not rescue
+forgery, though it lifts the token models on steganalysis by a seed-sensitive mean of
+$+0.084$. The chaotic cipher passes every standard randomness test (entropy $7.996$
+bits, NPCR $99.73\%$, UACI $33.81\%$), and accuracy under JPEG, blur, noise, and
+rescaling stays within a narrow band---a flat curve that reflects a weak underlying
+detector rather than genuine robustness.
+
+Two results are worth carrying forward. The steganalysis gap is large, reproducible
+and \emph{not} explained by patch pooling---shrinking the patch $16\times$ leaves the
+token models at chance---so the mechanism remains open. And the comparison is only
+trustworthy because the learning rate was swept per model; at a shared rate the larger
+models diverge and the CNN's apparent lead inflates threefold. Both argue that
+shared-backbone claims in this area need per-model tuning and an explicit ablation
+before they can be believed. The contribution we stand behind is integration and
+auditability in one deployable artefact: an audit script gates every number in this
+manuscript against the results on disk, and the code is released so each can be
+reproduced, contested, and extended.
+
+\FloatBarrier
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

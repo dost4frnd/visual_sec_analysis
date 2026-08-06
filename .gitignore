@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+
+# audit scratch: gate E retrains a cell here so it never touches results/
+.audit_repro/
+
+# LaTeX build artefacts (main.pdf is kept — it is the deliverable)
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.blg
+paper/*.bbl
+
+# optional materialised datasets (scripts/gen_data.sh)
+datasets/
+
+# run logs (kept out of /tmp so a reboot does not destroy the record)
+logs/
+
+# per-lr scratch dirs from benchmark._best_over_lr; removed on success, but a
+# killed run leaves them behind
+results/*__lr*
+
+# scratch from scripts/_verify_stego_gan.py
+results/_scratch_*

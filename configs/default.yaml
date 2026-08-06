@@ -1,0 +1,31 @@
+# Default experiment configuration for Visual Security Analytics.
+# Override any field on the CLI, e.g. --model mamba --task stego
+
+seed: 1337
+
+data:
+  source: synthetic        # synthetic | faceforensics | dfdc | celebdf | wilddeepfake | forgerynet
+  task: deepfake           # deepfake | stego | crypto
+  root: null               # path to extracted face crops when source != synthetic
+  size: 64
+  n: 512                   # synthetic sample count (ignored for real datasets)
+
+model:
+  name: fusion             # cnn | transformer | mamba | fusion
+  dim: 128
+  depth: 4
+  heads: 4
+  d_state: 16
+  use_frequency: true
+  use_fast_kernel: false   # set true on a GPU workstation with mamba_ssm installed
+
+train:
+  epochs: 5
+  batch: 32
+  lr: 0.001
+  weight_decay: 0.0001
+  gan_augment: false
+
+eval:
+  val_frac: 0.3
+  robustness: true         # run jpeg/blur/noise/resize perturbations

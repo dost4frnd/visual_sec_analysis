@@ -1,0 +1,39 @@
+{
+  "accuracy": 0.6104166666666667,
+  "precision": 0.6367006487488415,
+  "recall": 0.5585365853658537,
+  "f1": 0.5950627977479428,
+  "roc_auc": 0.6544659856854979,
+  "pr_auc": 0.6542575143504828,
+  "eer": 0.3916614550760892,
+  "far": 0.39145299145299145,
+  "frr": 0.39186991869918697,
+  "train_time_s": 1355.15,
+  "params_M": 1.555,
+  "provenance": {
+    "source": "faceforensics",
+    "task": "stego",
+    "model": "fusion",
+    "root": "/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+    "is_synthetic": false,
+    "dataset_size": 8000,
+    "n_train": 5600,
+    "n_val": 2400,
+    "epochs": 15,
+    "batch": 32,
+    "lr": 0.0003,
+    "size": 64,
+    "seed": 1337,
+    "gan_augment": true,
+    "gan_ckpt": "/mnt/sdbData/all_vis_sec/visual_sec_analysis/results/gan/generator.pt",
+    "gan_trained": true,
+    "device": "cuda",
+    "torch_version": "2.13.0+cu130",
+    "cuda_device": "NVIDIA RTX 4500 Ada Generation",
+    "val_label_counts": [
+      1170,
+      1230
+    ],
+    "finished_utc": "2026-08-04T08:53:29Z"
+  }
+}

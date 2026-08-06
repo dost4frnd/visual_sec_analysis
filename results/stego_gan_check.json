@@ -1,0 +1,69 @@
+{
+  "seeds": [
+    1337,
+    2024,
+    7
+  ],
+  "lr": 0.0003,
+  "runs": [
+    {
+      "seed": 7,
+      "gan": false,
+      "roc_auc": 0.5094762948517074,
+      "accuracy": 0.4975,
+      "f1": 0.6352087114337568,
+      "gan_trained": false
+    },
+    {
+      "seed": 7,
+      "gan": true,
+      "roc_auc": 0.5141826682668267,
+      "accuracy": 0.49916666666666665,
+      "f1": 0.5977242302543507,
+      "gan_trained": true
+    },
+    {
+      "seed": 1337,
+      "gan": false,
+      "roc_auc": 0.4897,
+      "accuracy": null,
+      "f1": null,
+      "gan_trained": false,
+      "note": "recovered from logs/stego_verify.log after host reboot"
+    },
+    {
+      "seed": 1337,
+      "gan": true,
+      "roc_auc": 0.6545,
+      "accuracy": null,
+      "f1": null,
+      "gan_trained": true,
+      "note": "recovered from logs/stego_verify.log after host reboot"
+    },
+    {
+      "seed": 2024,
+      "gan": false,
+      "roc_auc": 0.5196,
+      "accuracy": null,
+      "f1": null,
+      "gan_trained": false,
+      "note": "recovered from logs/stego_verify.log after host reboot"
+    },
+    {
+      "seed": 2024,
+      "gan": true,
+      "roc_auc": 0.6015809035957154,
+      "accuracy": 0.5641666666666667,
+      "f1": 0.6067669172932331,
+      "gan_trained": true
+    }
+  ],
+  "deltas": [
+    0.16479999999999995,
+    0.08198090359571542,
+    0.004706373415119258
+  ],
+  "mean_delta": 0.08382909233694487,
+  "spread": 0.1600936265848807,
+  "all_same_sign": true
+}

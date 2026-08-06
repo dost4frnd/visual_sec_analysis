@@ -1,0 +1,186 @@
+{
+  "summary": {
+    "PASS": 23,
+    "FAIL": 0,
+    "WARN": 2,
+    "SKIP": 1
+  },
+  "gates": [
+    {
+      "gate": "A.provenance",
+      "status": "PASS",
+      "message": "all 15 runs carry a provenance block",
+      "detail": []
+    },
+    {
+      "gate": "A.checkpoint",
+      "status": "PASS",
+      "message": "every run has a saved model.pt beside its metrics",
+      "detail": []
+    },
+    {
+      "gate": "A.handedit",
+      "status": "WARN",
+      "message": "metrics are suspiciously round \u2014 verify they are not placeholders",
+      "detail": [
+        "crypto_cnn: every metric is exactly 0/0.5/1.0",
+        "crypto_fusion: every metric is exactly 0/0.5/1.0",
+        "crypto_mamba: every metric is exactly 0/0.5/1.0"
+      ]
+    },
+    {
+      "gate": "B.real",
+      "status": "PASS",
+      "message": "all 15 runs used a real corpus",
+      "detail": [
+        "crypto_cnn: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "crypto_fusion: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "crypto_fusion_gan: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "crypto_mamba: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "crypto_transformer: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "deepfake_cnn: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "deepfake_fusion: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces",
+        "deepfake_fusion_gan: faceforensics root=/mnt/sdbData/all_vis_sec/datasets/ffpp_faces"
+      ]
+    },
+    {
+      "gate": "B.root",
+      "status": "PASS",
+      "message": "declared dataset roots exist on disk",
+      "detail": []
+    },
+    {
+      "gate": "C.size",
+      "status": "PASS",
+      "message": "all runs used >= 4000 samples",
+      "detail": []
+    },
+    {
+      "gate": "C.balance",
+      "status": "PASS",
+      "message": "validation splits are reasonably balanced",
+      "detail": []
+    },
+    {
+      "gate": "C.epochs",
+      "status": "PASS",
+      "message": "all runs trained >= 2 epochs",
+      "detail": []
+    },
+    {
+      "gate": "D.perfect",
+      "status": "WARN",
+      "message": "5 run(s) at ROC-AUC 1.0 \u2014 expected on synthetic data, implausible on a real corpus",
+      "detail": [
+        "crypto_cnn: roc_auc=1.0 (task trivially separable?)",
+        "crypto_fusion: roc_auc=1.0 (task trivially separable?)",
+        "crypto_fusion_gan: roc_auc=1.0 (task trivially separable?)",
+        "crypto_mamba: roc_auc=1.0 (task trivially separable?)",
+        "crypto_transformer: roc_auc=1.0 (task trivially separable?)"
+      ]
+    },
+    {
+      "gate": "D.collapse",
+      "status": "PASS",
+      "message": "no single-class collapse detected",
+      "detail": []
+    },
+    {
+      "gate": "E.reproduce",
+      "status": "SKIP",
+      "message": "--skip-reproduce given",
+      "detail": []
+    },
+    {
+      "gate": "F.csv",
+      "status": "PASS",
+      "message": "all 15 CSV rows match their metrics.json",
+      "detail": []
+    },
+    {
+      "gate": "F.fresh",
+      "status": "PASS",
+      "message": "summary.csv reflects every run (later re-runs agree with it)",
+      "detail": []
+    },
+    {
+      "gate": "G.present",
+      "status": "PASS",
+      "message": "all 12 referenced figures exist on disk",
+      "detail": []
+    },
+    {
+      "gate": "G.generated",
+      "status": "PASS",
+      "message": "every paper figure is emitted by make_figures.py",
+      "detail": []
+    },
+    {
+      "gate": "G.fresh",
+      "status": "PASS",
+      "message": "figures are newer than the results they plot",
+      "detail": []
+    },
+    {
+      "gate": "G.sync",
+      "status": "PASS",
+      "message": "figures/ and paper/figures/ are in sync",
+      "detail": []
+    },
+    {
+      "gate": "H.todo",
+      "status": "PASS",
+      "message": "no \\TODO placeholders remain",
+      "detail": []
+    },
+    {
+      "gate": "H.trace",
+      "status": "PASS",
+      "message": "all 63 table numbers trace back to summary.csv / encryption_report.csv / robustness.json / patch_ablation.json / stego_gan_check.json",
+      "detail": []
+    },
+    {
+      "gate": "H.honesty",
+      "status": "PASS",
+      "message": "no synthetic/real mislabelling detected",
+      "detail": []
+    },
+    {
+      "gate": "I.exists",
+      "status": "PASS",
+      "message": "main.pdf present (1.05 MB)",
+      "detail": []
+    },
+    {
+      "gate": "I.fresh",
+      "status": "PASS",
+      "message": "main.pdf is newer than the results it reports",
+      "detail": []
+    },
+    {
+      "gate": "I.pages",
+      "status": "PASS",
+      "message": "10 pages, 11 embedded images",
+      "detail": []
+    },
+    {
+      "gate": "I.todo",
+      "status": "PASS",
+      "message": "no TODO text in the rendered PDF",
+      "detail": []
+    },
+    {
+      "gate": "I.figures",
+      "status": "PASS",
+      "message": "PDF embeds 11 images",
+      "detail": []
+    },
+    {
+      "gate": "I.numbers",
+      "status": "PASS",
+      "message": "all 12 sampled result values appear in the PDF",
+      "detail": []
+    }
+  ],
+  "generated_utc": "2026-08-06T09:44:07Z"
+}
